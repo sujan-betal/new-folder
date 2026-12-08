@@ -17,18 +17,20 @@ if sys.platform == "win32":
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from socketio import ASGIApp
 
 from src.config.database import Base, engine
 from src.config.settings import settings
 from src.routes.auth_route import router as auth_router
 from src.models.game_model import Game, MatchResult, Move  # noqa: F401
+from src.routes.config_route import router as config_router
 from src.routes.game_route import router as game_router
 from src.models.room_model import Room, RoomPlayer  # noqa: F401
 from src.routes.room_route import router as room_router
 from src.models.user_model import Purchase, User  # noqa: F401
 from src.routes.user_route import router as user_router
 from src.routes.shop_route import router as shop_router
-from src.routes.config_route import router as config_router
+from src.routes.socket_route import socket_server
 from src.routes.ws_route import router as ws_router
 
 
@@ -54,9 +56,12 @@ def create_app() -> FastAPI:
     for router in (auth_router, user_router, room_router, game_router, shop_router, config_router):
         application.include_router(router, prefix=settings.API_V1_PREFIX)
 
-    # WebSocket routes must NOT be mounted under a prefixed router that the
-    # http clients hit; include it directly (no prefix so URLs are stable).
+    # Keep the original WebSocket endpoints available for older clients.
     application.include_router(ws_router, prefix=settings.API_V1_PREFIX)
+    application.mount(
+        f"{settings.API_V1_PREFIX}/socket.io",
+        ASGIApp(socket_server, socketio_path=None),
+    )
 
     @application.get(f"{settings.API_V1_PREFIX}/health", tags=["health"])
     async def health():

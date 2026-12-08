@@ -6,7 +6,6 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/sound/haptics.dart';
 import '../../../core/sound/sound_manager.dart';
 import '../../../game/game_controller.dart';
-import '../../../game/board_geometry.dart';
 import '../../../game/ludo_engine.dart';
 import '../../widgets/board_painter.dart';
 import '../../widgets/board_view.dart';
@@ -170,9 +169,11 @@ class _LocalGameScreenState extends State<LocalGameScreen>
     _reactToFx();
 
     final dice = controller.diceValue;
-    final landings = controller.phase == GamePhase.choosingMove && dice != null
+    final movable = controller.isHumanTurn ? controller.movable : const <int>{};
+    final landings = movable.isNotEmpty && dice != null
         ? LudoEngine.landingPositions(
-            controller.tokens[controller.currentColor]!, dice)
+            controller.tokens[controller.currentColor]!, dice,
+            track: controller.track)
         : const <int>{};
 
     final labels = {
@@ -181,7 +182,7 @@ class _LocalGameScreenState extends State<LocalGameScreen>
 
     // Every seat keeps its own die, parked in the corner of its own base.
     // Top-row players dock above the board, bottom-row players below it.
-    Widget dockFor(String color) {
+    Widget dockFor(String color, {bool pinFirst = false}) {
       final p = _participantOf(color);
       if (p == null) return const SizedBox.shrink();
       final prompt = controller.currentColor != color
@@ -196,14 +197,16 @@ class _LocalGameScreenState extends State<LocalGameScreen>
         colorName: p.color,
         name: p.name,
         avatar: p.avatar,
-        tokensHome: LudoEngine.tokensHome(controller.tokens[p.color]!),
-        diceValue: controller.diceValue ?? 1,
+        tokensHome: LudoEngine.tokensHome(controller.tokens[p.color]!,
+            track: controller.track),
+        diceValue: controller.currentColor == color ? dice ?? 1 : 1,
         rolling: controller.currentColor == p.color &&
             controller.phase == GamePhase.rolling,
         prompt: prompt,
-        onRollTap: controller.roll,
-        // Right-hand bases read pin-then-die, left-hand bases die-then-pin.
-        pinFirst: BoardGeometry.baseOrigins[p.color]!.dx >= 4,
+        onRollTap: controller.currentColor == color && controller.isHumanTurn
+            ? controller.roll
+            : null,
+        pinFirst: pinFirst,
       );
     }
 
@@ -218,7 +221,8 @@ class _LocalGameScreenState extends State<LocalGameScreen>
                     alignment: Alignment.centerLeft, child: dockFor(left))),
             Expanded(
                 child: Align(
-                    alignment: Alignment.centerRight, child: dockFor(right))),
+                    alignment: Alignment.centerRight,
+                    child: dockFor(right, pinFirst: true))),
           ],
         ),
       );
@@ -227,7 +231,10 @@ class _LocalGameScreenState extends State<LocalGameScreen>
     return Column(
       children: [
         _header(),
-        dockRow(left: 'red', right: 'green'),
+        if (controller.isSixPlayerMatch)
+          _sixPlayerRoster()
+        else
+          dockRow(left: 'red', right: 'green'),
         Expanded(
           child: Center(
             child: Padding(
@@ -247,10 +254,11 @@ class _LocalGameScreenState extends State<LocalGameScreen>
                   child: BoardView(
                     tokens: controller.tokens,
                     currentColor: controller.currentColor,
-                    movable: controller.movable,
+                    movable: movable,
                     landings: landings,
                     labels: labels,
                     boardFx: controller.boardFx,
+                    sixPlayers: controller.isSixPlayerMatch,
                     onTokenTap: (color, index) => controller.moveToken(index),
                   ),
                 ),
@@ -258,8 +266,61 @@ class _LocalGameScreenState extends State<LocalGameScreen>
             ),
           ),
         ),
-        dockRow(left: 'blue', right: 'yellow'),
+        if (controller.isSixPlayerMatch)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: dockFor(controller.currentColor),
+          )
+        else
+          dockRow(left: 'blue', right: 'yellow'),
       ],
+    );
+  }
+
+  Widget _sixPlayerRoster() {
+    final players = _controller.participants;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Column(
+        children: [
+          for (var start = 0; start < players.length; start += 3)
+            Row(
+              children: [
+                for (final player in players.skip(start).take(3))
+                  Expanded(child: _rosterSeat(player)),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rosterSeat(Participant player) {
+    final active = _controller.currentColor == player.color;
+    final color = BoardPainter.colorOf(player.color);
+    final home = LudoEngine.tokensHome(_controller.tokens[player.color]!,
+        track: _controller.track);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      margin: const EdgeInsets.all(3),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: active ? 0.42 : 0.18),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+            color: active ? AppColors.gold : color.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(radius: 4, backgroundColor: color),
+          const SizedBox(width: 5),
+          Expanded(
+              child: Text(player.name,
+                  style: const TextStyle(fontWeight: FontWeight.w700))),
+          Text('$home/4',
+              style: const TextStyle(color: Colors.white70, fontSize: 11)),
+        ],
+      ),
     );
   }
 

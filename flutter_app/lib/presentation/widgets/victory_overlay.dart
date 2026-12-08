@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/constants/app_colors.dart';
+import 'victory_badge.dart';
 
 /// Celebration overlay shown when a match ends: confetti rain, a bouncing
 /// winner medallion, the final standings and the reward earned.
@@ -96,89 +97,95 @@ class _VictoryOverlayState extends State<VictoryOverlay>
           ),
           SafeArea(
             child: Center(
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0, end: 1),
-                duration: const Duration(milliseconds: 520),
-                curve: Curves.easeOutBack,
-                builder: (context, s, child) => Transform.scale(
-                  scale: 0.7 + 0.3 * s,
-                  child: Opacity(opacity: s.clamp(0.0, 1.0), child: child),
-                ),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 22),
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0xFF2B3E86), Color(0xFF111B3C)],
-                    ),
-                    borderRadius: BorderRadius.circular(26),
-                    border: Border.all(
-                      color: AppColors.gold.withValues(alpha: 0.75),
-                      width: 2,
-                    ),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Colors.black54,
-                        blurRadius: 26,
-                        offset: Offset(0, 12),
-                      ),
-                    ],
+              child: SingleChildScrollView(
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0, end: 1),
+                  duration: const Duration(milliseconds: 520),
+                  curve: Curves.easeOutBack,
+                  builder: (context, s, child) => Transform.scale(
+                    scale: 0.7 + 0.3 * s,
+                    child: Opacity(opacity: s.clamp(0.0, 1.0), child: child),
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _WinnerBadge(color: widget.winnerColor),
-                      const SizedBox(height: 10),
-                      Text(
-                        widget.iWon ? 'YOU WIN!' : 'GAME OVER',
-                        style: const TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.5,
-                          color: AppColors.gold,
-                          shadows: [
-                            Shadow(blurRadius: 12, color: Colors.black54),
-                          ],
-                        ),
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 22),
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xFF2B3E86), Color(0xFF111B3C)],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${widget.winnerName} takes the crown',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white.withValues(alpha: 0.85),
-                        ),
+                      borderRadius: BorderRadius.circular(26),
+                      border: Border.all(
+                        color: AppColors.gold.withValues(alpha: 0.75),
+                        width: 2,
                       ),
-                      const SizedBox(height: 16),
-                      _RewardChip(label: widget.rewardLabel),
-                      const SizedBox(height: 16),
-                      ...List.generate(widget.standings.length, (i) {
-                        final (name, color) = widget.standings[i];
-                        return _StandingRow(
-                          rank: i + 1,
-                          name: name,
-                          color: color,
-                          medal: _medal(i),
-                        );
-                      }),
-                      const SizedBox(height: 20),
-                      if (widget.onPlayAgain != null)
-                        _BigButton(
-                          label: 'PLAY AGAIN',
-                          onTap: widget.onPlayAgain!,
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Colors.black54,
+                          blurRadius: 26,
+                          offset: Offset(0, 12),
                         ),
-                      const SizedBox(height: 10),
-                      if (widget.onHome != null)
-                        _BigButton(
-                          label: 'HOME',
-                          ghost: true,
-                          onTap: widget.onHome!,
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.iWon)
+                          VictoryBadge(
+                              child: _WinnerBadge(color: widget.winnerColor))
+                        else
+                          _WinnerBadge(color: widget.winnerColor),
+                        const SizedBox(height: 10),
+                        Text(
+                          widget.iWon ? 'YOU WIN!' : 'GAME OVER',
+                          style: const TextStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.5,
+                            color: AppColors.gold,
+                            shadows: [
+                              Shadow(blurRadius: 12, color: Colors.black54),
+                            ],
+                          ),
                         ),
-                    ],
+                        const SizedBox(height: 2),
+                        Text(
+                          '${widget.winnerName} takes the crown',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white.withValues(alpha: 0.85),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        _RewardChip(label: widget.rewardLabel),
+                        const SizedBox(height: 16),
+                        ...List.generate(widget.standings.length, (i) {
+                          final (name, color) = widget.standings[i];
+                          return _StandingRow(
+                            rank: i + 1,
+                            name: name,
+                            color: color,
+                            medal: _medal(i),
+                          );
+                        }),
+                        const SizedBox(height: 20),
+                        if (widget.onPlayAgain != null)
+                          _BigButton(
+                            label: 'PLAY AGAIN',
+                            onTap: widget.onPlayAgain!,
+                          ),
+                        const SizedBox(height: 10),
+                        if (widget.onHome != null)
+                          _BigButton(
+                            label: 'HOME',
+                            ghost: true,
+                            onTap: widget.onHome!,
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),

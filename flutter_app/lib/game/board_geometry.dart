@@ -1,5 +1,28 @@
 import 'dart:ui';
 
+class LudoTrack {
+  const LudoTrack({
+    required this.length,
+    required this.startOffsets,
+    required this.safeSquares,
+  });
+
+  final int length;
+  final Map<String, int> startOffsets;
+  final Set<int> safeSquares;
+
+  int get home => length + 5;
+
+  int absoluteSquare(String color, int position) =>
+      (startOffsets[color]! + position) % length;
+
+  bool isOnRing(int position) => position >= 0 && position < length;
+
+  bool isSafe(String color, int position) =>
+      isOnRing(position) &&
+      safeSquares.contains(absoluteSquare(color, position));
+}
+
 /// Shared geometry for the 15x15 Ludo board.
 /// Ring index 0..51 matches the painted track order.
 /// Relative token positions: -1 = base, 0..51 = ring, 52..56 = home lane, 57 = home.
@@ -7,6 +30,7 @@ class BoardGeometry {
   BoardGeometry._();
 
   static const int gridSize = 15;
+  static const int trackLength = 52;
 
   static const List<String> colors = ['red', 'green', 'yellow', 'blue'];
 
@@ -18,6 +42,11 @@ class BoardGeometry {
   };
 
   static const Set<int> safeSquares = {0, 8, 13, 21, 26, 34, 39, 47};
+  static const track = LudoTrack(
+    length: trackLength,
+    startOffsets: startOffsets,
+    safeSquares: safeSquares,
+  );
 
   /// Track cells as [row, col], index == absolute ring position.
   static const List<List<int>> ringCells = [
@@ -102,6 +131,6 @@ class BoardGeometry {
   }
 
   static int absoluteSquare(String color, int relPos) {
-    return (startOffsets[color]! + relPos) % 52;
+    return track.absoluteSquare(color, relPos);
   }
 }

@@ -21,7 +21,7 @@ def serialize_room(room: Room) -> dict:
         "code": room.code,
         "name": room.name,
         "host_id": room.host_id,
-        "max_players": room.max_players,
+        "max_players": room.player_limit,
         "bet_amount": room.bet_amount,
         "status": room.status,
         "created_at": str(room.created_at),
@@ -112,13 +112,13 @@ async def join_room_service(db: AsyncSession, user: User, code: str) -> dict:
         if existing:
             return {"error": False, "data": serialize_room(room)}
 
-        if len(room.players) >= room.max_players:
+        if len(room.players) >= room.player_limit:
             return {"error": True, "message": "Room is full", "status": 400}
 
         used_colors = {p.color for p in room.players}
         used_seats = {p.seat for p in room.players}
         color = next((c for c in COLOR_CYCLE if c not in used_colors), None)
-        seat = next((s for s in range(room.max_players) if s not in used_seats), 0)
+        seat = next((s for s in range(room.player_limit) if s not in used_seats), 0)
 
         db.add(RoomPlayer(room_id=room.id, user_id=user.id, color=color, seat=seat))
         await db.commit()

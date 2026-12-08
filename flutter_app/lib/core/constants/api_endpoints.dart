@@ -5,8 +5,16 @@ class ApiEndpoints {
 
   static const String androidEmulatorBase = 'http://10.0.2.2:8000';
   static const String localBase = 'http://localhost:8000';
+  static const String _configuredBase = String.fromEnvironment('API_BASE_URL');
 
-  static String get baseUrl => kIsWeb ? localBase : androidEmulatorBase;
+  static String get baseUrl {
+    if (_configuredBase.isNotEmpty) {
+      return _configuredBase.replaceFirst(RegExp(r'/+$'), '');
+    }
+    return !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? androidEmulatorBase
+        : localBase;
+  }
 
   static String get api => '$baseUrl/api/v1';
 

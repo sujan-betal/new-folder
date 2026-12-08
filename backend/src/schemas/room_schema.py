@@ -15,7 +15,7 @@ class RoomPlayerOut(BaseModel):
 
 class RoomCreate(BaseModel):
     name: str = Field(default="Private Room", max_length=100)
-    max_players: int = Field(default=4, ge=2, le=4)
+    max_players: int = Field(default=4, ge=2, le=4, multiple_of=2)
     bet_amount: int = Field(default=0, ge=0)
 
 

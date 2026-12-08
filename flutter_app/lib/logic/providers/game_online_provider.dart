@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -21,7 +20,6 @@ class GameOnlineProvider extends ChangeNotifier {
   OnlineGameModel? game;
   bool busy = false;
   String? error;
-  Set<int> movable = {};
   String? lastRollLabel;
 
   /// Board tokens. While a hop animation is in flight this holds the
@@ -36,8 +34,13 @@ class GameOnlineProvider extends ChangeNotifier {
   Timer? _hopTimer;
   Timer? _fallsBackPoll;
   Timer? _rollClearTimer;
-  final Set<String> _rollingColors = {};
+  final Map<String, int> _diceFaces = {};
+  String? _rollingColor;
+  String? _lastRollId;
   List<_Hop> _hops = [];
+  int _socketUpdates = 0;
+  bool _disposed = false;
+  bool _polling = false;
 
   static const List<String> colorOrder = ['red', 'green', 'yellow', 'blue'];
 
@@ -60,22 +63,30 @@ class GameOnlineProvider extends ChangeNotifier {
       game != null && game!.isActive && game!.currentTurn == myColor;
 
   bool get canRoll =>
-      isMyTurn && !busy && game?.diceValue == null && movable.isEmpty;
+      isMyTurn &&
+      !busy &&
+      game?.diceValue == null &&
+      _hops.isEmpty &&
+      _rollingColor == null;
 
-  /// Dice panel flag: while the die is still tumbling (recent roll).
-  bool isRolling(String color) => _rollingColors.contains(color);
+  bool isRolling(String color) => _rollingColor == color;
+
+  int diceFaceOf(String color) => _diceFaces[color] ?? 1;
 
   Future<void> load(int gameId) async {
     error = null;
-    _realtime.onData = _handleFrame;
-    _realtime.connect('/api/v1/ws/game/$gameId');
+    final socketUpdates = _socketUpdates;
+    _realtime.connectGame(gameId, _handleState);
     try {
-      game = await _repository.get(gameId);
-      displayTokens = _deepCopy(game!.tokens);
-      _startFallbackPolling(gameId);
+      final fresh = await _repository.get(gameId);
+      if (!_disposed && socketUpdates == _socketUpdates) {
+        _applyServerState(fresh);
+      }
     } catch (e) {
-      error = e.toString();
+      if (!_disposed && game == null) error = e.toString();
     }
+    if (_disposed) return;
+    if (!_finishedNotified) _startFallbackPolling(gameId);
     notifyListeners();
   }
 
@@ -84,74 +95,85 @@ class GameOnlineProvider extends ChangeNotifier {
   void _startFallbackPolling(int gameId) {
     _fallsBackPoll?.cancel();
     _fallsBackPoll = Timer.periodic(const Duration(seconds: 6), (_) async {
+      if (_realtime.isReady || _polling) return;
+      final socketUpdates = _socketUpdates;
+      _polling = true;
       try {
         final fresh = await _repository.get(gameId);
-        _applyServerState(fresh);
-      } catch (_) {}
+        if (!_disposed && socketUpdates == _socketUpdates) {
+          _applyServerState(fresh);
+        }
+      } catch (_) {
+        // The next poll or Socket.IO reconnect will try again.
+      } finally {
+        _polling = false;
+      }
     });
   }
 
-  Future<void> _handleFrame(String raw) async {
-    try {
-      final msg = jsonDecode(raw) as Map<String, dynamic>;
-      if (msg['kind'] != 'game' || msg['game'] == null) return;
-      final fresh = OnlineGameModel.fromJson(
-          Map<String, dynamic>.from(msg['game'] as Map));
-      _applyServerState(fresh);
-    } catch (_) {}
+  void _handleState(Map<String, dynamic> message) {
+    final data = message['game'];
+    if (data is! Map) return;
+    _socketUpdates += 1;
+    final roll = message['roll'];
+    _applyServerState(
+      OnlineGameModel.fromJson(Map<String, dynamic>.from(data)),
+      rollId: roll is Map ? roll['id'] as String? : null,
+      rollColor: roll is Map ? roll['color'] as String? : null,
+      rollValue: roll is Map ? (roll['value'] as num?)?.toInt() : null,
+    );
   }
 
-  void _applyServerState(OnlineGameModel fresh) {
+  void _applyServerState(OnlineGameModel fresh,
+      {String? rollId, String? rollColor, int? rollValue}) {
+    if (_finishedNotified) return;
     final old = game;
-    final hadPrevious = old != null;
+    final tilesChanged = old?.tokens.toString() != fresh.tokens.toString();
+    game = fresh;
+    error = null;
 
-    if (fresh.status == 'active') {
-      final changed = fresh.currentTurn != old?.currentTurn ||
-          fresh.diceValue != old?.diceValue ||
-          fresh.tokens.toString() != old?.tokens.toString();
-      if (!changed && !_hops.isNotEmpty) return;
-
-      if (hadPrevious) {
-        _animateMoves(displayTokens, fresh.tokens);
-      } else {
-        displayTokens = _deepCopy(fresh.tokens);
-      }
-      game = fresh;
-      movable = {};
-      _detectFx();
-
-      // Remote roll: make the die visibly tumble for its owner.
-      if (fresh.diceValue != null && (old?.diceValue == null || old == null)) {
-        _markRolling(fresh.currentTurn);
-      } else if (fresh.diceValue == null) {
-        _rollingColors.clear();
-      }
-
-      if (fresh.currentTurn.toString().isNotEmpty &&
-          fresh.diceValue == null &&
-          fresh.currentTurn == myColor &&
-          old?.currentTurn != myColor) {
-        SoundManager.instance.turn();
-      }
-      notifyListeners();
-    } else {
-      game = fresh;
-      displayTokens = _deepCopy(fresh.tokens);
-      _detectFx();
-      movable = {};
-      _rollingColors.clear();
-      notifyListeners();
-      _notifyFinishedOnce();
+    if (rollId != null &&
+        rollId != _lastRollId &&
+        rollColor != null &&
+        rollValue != null) {
+      _lastRollId = rollId;
+      _markRolling(rollColor, rollValue);
+    } else if (fresh.diceValue case final value?) {
+      _diceFaces[fresh.currentTurn] = value;
     }
+
+    if (old == null) {
+      displayTokens = _deepCopy(fresh.tokens);
+    } else if (tilesChanged) {
+      _animateMoves(displayTokens, fresh.tokens);
+    }
+
+    if (_hops.isEmpty) {
+      _detectFx();
+    }
+    if (fresh.isActive &&
+        fresh.diceValue == null &&
+        fresh.currentTurn == myColor &&
+        old?.currentTurn != myColor) {
+      SoundManager.instance.turn();
+    }
+    notifyListeners();
+    if (!fresh.isActive && _hops.isEmpty) _notifyFinishedOnce();
   }
 
-  void _markRolling(String color) {
-    _rollingColors
-      ..clear()
-      ..add(color);
+  void _markRolling(String color, int value) {
+    _rollingColor = color;
+    _diceFaces[color] = value;
+    lastRollLabel = '${_capitalize(color)} rolled $value';
+    SoundManager.instance.diceRoll();
+    Haptics.instance.medium();
+    if (value == 6) {
+      SoundManager.instance.six();
+      Haptics.instance.success();
+    }
     _rollClearTimer?.cancel();
-    _rollClearTimer = Timer(const Duration(milliseconds: 950), () {
-      _rollingColors.clear();
+    _rollClearTimer = Timer(const Duration(seconds: 1), () {
+      _rollingColor = null;
       notifyListeners();
     });
   }
@@ -175,7 +197,7 @@ class GameOnlineProvider extends ChangeNotifier {
         if (b == a) continue;
         if (b == LudoEngine.basePos) {
           // Popping out of base onto the start square.
-          hops.add(_Hop(color, i, [0], fromBase: true));
+          hops.add(_Hop(color, i, [0]));
         } else if (a > b && a - b <= 6) {
           hops.add(_Hop(color, i, List<int>.generate(a - b, (k) => b + 1 + k)));
         }
@@ -189,44 +211,41 @@ class GameOnlineProvider extends ChangeNotifier {
       return;
     }
 
-    // Audible hop click for *other* people's moves (own moves sound via
-    // moveToken); this is the Ludo King cell-by-cell tick.
-    if (hops.any((h) => h.color != myColor)) {
-      SoundManager.instance.move();
-    }
-
-    // Start from wherever the board is right now.
-    displayTokens = _deepCopy(current);
     _hops = hops;
-
-    // Gentle tick - each hop advances one cell per tick.
     _hopTimer = Timer.periodic(
-        Duration(milliseconds: _hopIntervalMs), (_) => _tickHops(hops));
-    notifyListeners();
+        const Duration(milliseconds: _hopIntervalMs), (_) => _tickHops());
+    _tickHops(notify: false);
   }
 
-  void _tickHops(List<_Hop> hops) {
-    if (game == null) {
+  void _tickHops({bool notify = true}) {
+    final latest = game!;
+    if (_hops.isEmpty) return;
+    if (_hops.every((hop) => hop.step == hop.path.length)) {
       _hopTimer?.cancel();
+      _hops = [];
+      displayTokens = _deepCopy(latest.tokens);
+      _detectFx();
+      notifyListeners();
+      if (!latest.isActive) _notifyFinishedOnce();
       return;
     }
-    final display = _deepCopy(game!.tokens);
-    var anyActive = false;
-    for (final h in hops) {
-      if (h.done) continue;
-      h.step += 1;
-      final cell = h.path[h.step.clamp(0, h.path.length - 1)];
-      display[h.color]![h.tokenIndex] = cell;
-      h.done = h.step >= h.path.length;
-      anyActive = true;
+    final display = _deepCopy(displayTokens);
+    var released = false;
+    for (final hop in _hops) {
+      if (hop.step == hop.path.length) continue;
+      if (hop.step == 0) {
+        released |= display[hop.color]![hop.tokenIndex] == LudoEngine.basePos;
+        Haptics.instance.light();
+      }
+      display[hop.color]![hop.tokenIndex] = hop.path[hop.step++];
     }
     displayTokens = display;
-    if (!anyActive) {
-      _hopTimer?.cancel();
-      displayTokens = _deepCopy(game!.tokens);
-      _rollingColors.clear();
+    if (released) {
+      SoundManager.instance.release();
+    } else {
+      SoundManager.instance.move();
     }
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
   /// Detects kills / home entries by diffing the previous token snapshot.
@@ -241,8 +260,6 @@ class GameOnlineProvider extends ChangeNotifier {
 
     final fire = <FxSpot>[];
     final sparkle = <FxSpot>[];
-    var released = false;
-    var reachedHome = false;
     prev.forEach((color, before) {
       final after = g.tokens[color];
       if (after == null) return;
@@ -253,26 +270,19 @@ class GameOnlineProvider extends ChangeNotifier {
             was <= LudoEngine.trackEnd &&
             now == LudoEngine.basePos) {
           fire.add(FxSpot(color: color, tokenIndex: i, pos: was));
-        } else if (was == LudoEngine.basePos && now >= 0) {
-          released = true;
         } else if (was != LudoEngine.homeDone && now == LudoEngine.homeDone) {
           sparkle.add(
               FxSpot(color: color, tokenIndex: i, pos: LudoEngine.homeDone));
-          reachedHome = true;
         }
       }
     });
 
     if (fire.isNotEmpty) {
       boardFx = BoardFx(id: ++_fxSeq, kind: FxKind.flame, spots: fire);
-      if ((fire.first.color) != myColor) SoundManager.instance.capture();
+      SoundManager.instance.capture();
       Haptics.instance.heavy();
     } else if (sparkle.isNotEmpty) {
       boardFx = BoardFx(id: ++_fxSeq, kind: FxKind.sparkle, spots: sparkle);
-      if ((sparkle.first.color) != myColor) SoundManager.instance.home();
-    }
-    if (released) SoundManager.instance.release();
-    if (reachedHome) {
       SoundManager.instance.home();
       Haptics.instance.success();
     }
@@ -295,36 +305,35 @@ class GameOnlineProvider extends ChangeNotifier {
   }
 
   Future<void> rollDice() async {
-    if (!canRoll || game == null) {
+    if (!canRoll) {
       SoundManager.instance.invalid();
       Haptics.instance.error();
       return;
     }
+    final gameId = game!.id;
+    final socketUpdates = _socketUpdates;
     busy = true;
     error = null;
     notifyListeners();
     try {
       SoundManager.instance.diceThrow();
-      await Future<void>.delayed(const Duration(milliseconds: 130));
-      await _repository.roll(game!.id);
-      game = await _repository.get(game!.id);
-      displayTokens = _deepCopy(game!.tokens);
-      _detectFx();
-      _markRolling(myColor ?? '');
-      SoundManager.instance.diceRoll();
-      Haptics.instance.medium();
-      final color = myColor;
-      lastRollLabel =
-          '${_capitalize(color ?? '')} rolled ${game!.diceValue ?? '?'}';
-      if (game!.diceValue == 6) {
-        SoundManager.instance.six();
-        Haptics.instance.success();
+      final result = await _repository.roll(gameId);
+      if (!_disposed && socketUpdates == _socketUpdates) {
+        final fresh = await _repository.get(gameId);
+        if (!_disposed && socketUpdates == _socketUpdates) {
+          _applyServerState(
+            fresh,
+            rollId: result['roll_id'] as String?,
+            rollColor: result['color'] as String?,
+            rollValue: (result['rolled_value'] as num?)?.toInt(),
+          );
+        }
       }
     } catch (e) {
       error = e.toString();
     } finally {
       busy = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -335,23 +344,20 @@ class GameOnlineProvider extends ChangeNotifier {
       Haptics.instance.error();
       return;
     }
+    final socketUpdates = _socketUpdates;
     busy = true;
     error = null;
     notifyListeners();
     try {
-      await _repository.move(game!.id, tokenIndex);
-      game = await _repository.get(game!.id);
-      _detectFx();
-      SoundManager.instance.move();
-      Haptics.instance.light();
-      movable = {};
-      displayTokens = _deepCopy(game!.tokens);
-      if (!game!.isActive) _notifyFinishedOnce();
+      final fresh = await _repository.move(game!.id, tokenIndex);
+      if (!_disposed && socketUpdates == _socketUpdates) {
+        _applyServerState(fresh);
+      }
     } catch (e) {
       error = e.toString();
     } finally {
       busy = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -359,7 +365,12 @@ class GameOnlineProvider extends ChangeNotifier {
   Set<int> computeMovableForMe() {
     final g = game;
     final color = myColor;
-    if (g == null || color == null || !isMyTurn || g.diceValue == null) {
+    if (g == null ||
+        color == null ||
+        !isMyTurn ||
+        g.diceValue == null ||
+        _rollingColor != null ||
+        _hops.isNotEmpty) {
       return {};
     }
     final tokens = g.tokens[color] ?? LudoEngine.initialTokens();
@@ -415,6 +426,7 @@ class GameOnlineProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _hopTimer?.cancel();
     _fallsBackPoll?.cancel();
     _rollClearTimer?.cancel();
@@ -424,12 +436,10 @@ class GameOnlineProvider extends ChangeNotifier {
 }
 
 class _Hop {
-  _Hop(this.color, this.tokenIndex, this.path, {this.fromBase = false});
+  _Hop(this.color, this.tokenIndex, this.path);
 
   final String color;
   final int tokenIndex;
   final List<int> path;
-  final bool fromBase;
-  int step = -1;
-  bool done = false;
+  int step = 0;
 }

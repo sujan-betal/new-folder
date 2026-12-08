@@ -1,4 +1,5 @@
 import random
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,11 +17,16 @@ BOT_USERNAME = "__cpu_bot__"
 MAX_SIX_STREAK = 3
 
 
-async def _broadcast_game(db: AsyncSession, game: Game) -> None:
+async def _broadcast_game(
+    db: AsyncSession, game: Game, *, roll: dict | None = None
+) -> None:
     """Push the latest game + room snapshots to real-time subscribers."""
     if game.mode != "online":
         return
-    await publish(f"game:{game.id}", {"kind": "game", "game": serialize_game(game)})
+    snapshot = {"kind": "game", "game": serialize_game(game)}
+    if roll is not None:
+        snapshot["roll"] = roll
+    await publish(f"game:{game.id}", snapshot)
     if game.room_id:
         room_result = await db.execute(
             select(Room).where(Room.id == game.room_id)
@@ -44,7 +50,7 @@ async def _broadcast_game(db: AsyncSession, game: Game) -> None:
                         "code": room.code,
                         "name": room.name,
                         "host_id": room.host_id,
-                        "max_players": room.max_players,
+                        "max_players": room.player_limit,
                         "bet_amount": room.bet_amount,
                         "status": room.status,
                         "created_at": str(room.created_at),
@@ -110,11 +116,16 @@ async def start_game_service(db: AsyncSession, user: User, mode: str, room_code:
     try:
         if mode == "online":
             room_result = await db.execute(
-                select(Room).where(Room.code == (room_code or "").upper())
+                select(Room).where(Room.code == (room_code or "").upper()).with_for_update()
             )
             room = room_result.scalar_one_or_none()
             if room is None:
                 return {"error": True, "message": "Room not found", "status": 404}
+
+            if room.host_id != user.id:
+                return {"error": True, "message": "Only the host can start the game", "status": 403}
+            if room.status != "waiting":
+                return {"error": True, "message": "This room has already started", "status": 400}
 
             players_result = await db.execute(
                 select(RoomPlayer)
@@ -123,10 +134,8 @@ async def start_game_service(db: AsyncSession, user: User, mode: str, room_code:
             )
             players = list(players_result.scalars().all())
 
-            if len(players) < 2:
-                return {"error": True, "message": "Need at least 2 players to start", "status": 400}
-            if room.host_id != user.id:
-                return {"error": True, "message": "Only the host can start the game", "status": 403}
+            if len(players) != room.player_limit:
+                return {"error": True, "message": f"Need {room.player_limit} players to start", "status": 400}
 
             participants = [
                 {
@@ -219,13 +228,18 @@ async def roll_dice_service(db: AsyncSession, user: User, game_id: int) -> dict:
 
         game = await _play_bot_turns(db, game)
 
-        await _broadcast_game(db, game)
+        roll_id = uuid4().hex
+        await _broadcast_game(
+            db, game, roll={"id": roll_id, "color": color, "value": dice}
+        )
 
         return {
             "error": False,
             "data": {
                 "game_id": game.id,
                 "color": color,
+                "roll_id": roll_id,
+                "rolled_value": dice,
                 "dice_value": game.dice_value if legal and extra_turn else 0,
                 "legal_moves": legal if legal and extra_turn else [],
                 "current_turn": game.current_turn,

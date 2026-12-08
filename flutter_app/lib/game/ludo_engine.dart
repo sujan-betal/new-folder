@@ -5,153 +5,124 @@ class LudoEngine {
   LudoEngine._();
 
   static const int basePos = -1;
-  static const int trackEnd = 51;
-  static const int laneStart = 52;
-  static const int homeDone = 57;
+  static const int trackEnd = BoardGeometry.trackLength - 1;
+  static const int laneStart = BoardGeometry.trackLength;
+  static const int homeDone = laneStart + 5;
 
   static List<int> initialTokens() => [basePos, basePos, basePos, basePos];
 
   /// Target position per token index; null where the token cannot move.
-  static List<int?> legalTargets(List<int> tokens, int dice) {
+  static List<int?> legalTargets(List<int> tokens, int dice,
+      {LudoTrack track = BoardGeometry.track}) {
     final targets = List<int?>.filled(tokens.length, null);
     for (var i = 0; i < tokens.length; i++) {
       final pos = tokens[i];
-      if (pos == homeDone) continue;
+      if (pos == track.home) continue;
       if (pos == basePos) {
         if (dice == 6) targets[i] = 0;
         continue;
       }
       final target = pos + dice;
-      if (target <= homeDone) targets[i] = target;
+      if (target <= track.home) targets[i] = target;
     }
     return targets;
   }
 
-  static bool hasAnyMove(List<int> tokens, int dice) =>
-      legalTargets(tokens, dice).any((t) => t != null);
+  static bool hasAnyMove(List<int> tokens, int dice,
+          {LudoTrack track = BoardGeometry.track}) =>
+      legalTargets(tokens, dice, track: track).any((t) => t != null);
 
-  /// Relative board positions the given tokens would land on, so the UI can
-  /// ring the destination squares the way a player reads a ludo board.
-  static Set<int> landingPositions(List<int> tokens, int dice) {
-    final out = <int>{};
-    for (final p in tokens) {
-      if (p == homeDone) continue;
-      final target = p == basePos ? 0 : p + dice;
-      if (target <= homeDone) out.add(target);
-    }
-    return out;
-  }
+  /// The squares a legal move can land on for this roll.
+  static Set<int> landingPositions(List<int> tokens, int dice,
+          {LudoTrack track = BoardGeometry.track}) =>
+      legalTargets(tokens, dice, track: track).whereType<int>().toSet();
 
   static MoveResult applyMove(
     Map<String, List<int>> allTokens,
     String color,
     int tokenIndex,
-    int dice,
-  ) {
+    int dice, {
+    LudoTrack track = BoardGeometry.track,
+  }) {
     final tokens = allTokens[color]!;
     final current = tokens[tokenIndex];
 
     final target = current == basePos ? 0 : current + dice;
-    if (target > homeDone) throw StateError('Move overshoots home');
+    if (target > track.home) throw StateError('Move overshoots home');
     tokens[tokenIndex] = target;
-
-    final capturedColors = <String>[];
-    final victims = <CapturedToken>[];
-    var captured = false;
-
-    final abs =
-        target <= trackEnd ? BoardGeometry.absoluteSquare(color, target) : -1;
-    if (abs >= 0 && !BoardGeometry.safeSquares.contains(abs)) {
-      for (final other in BoardGeometry.colors) {
-        if (other == color || !allTokens.containsKey(other)) continue;
-        final offset = BoardGeometry.startOffsets[other]!;
-        final oppTokens = allTokens[other]!;
-        for (var i = 0; i < oppTokens.length; i++) {
-          final p = oppTokens[i];
-          if (p < 0 || p > trackEnd) continue;
-          if ((offset + p) % 52 == abs) {
-            oppTokens[i] = basePos;
-            captured = true;
-            victims.add(CapturedToken(color: other, tokenIndex: i, fromPos: p));
-            if (!capturedColors.contains(other)) capturedColors.add(other);
-          }
-        }
-      }
-    }
-
-    return MoveResult(
-      from: current,
-      to: target,
-      captured: captured,
-      capturedColors: capturedColors,
-      victims: victims,
-      reachedHome: target == homeDone,
-      finished: tokens.every((p) => p == homeDone),
-    );
+    return _resolveMove(allTokens, color, target, current, track);
   }
 
-  static bool isFinished(List<int> tokens) =>
-      tokens.every((p) => p == homeDone);
+  static bool isFinished(List<int> tokens,
+          {LudoTrack track = BoardGeometry.track}) =>
+      tokens.every((p) => p == track.home);
 
   /// Capture/finish resolution for a token that has ALREADY been moved
   /// (animated step by step) to [finalPos].
   static MoveResult resolveAfterMove(
     Map<String, List<int>> allTokens,
     String color,
-    int finalPos,
-  ) {
-    final capturedColors = <String>[];
-    final victims = <CapturedToken>[];
-    var captured = false;
+    int finalPos, {
+    LudoTrack track = BoardGeometry.track,
+  }) =>
+      _resolveMove(allTokens, color, finalPos, -2, track);
 
-    final abs = finalPos <= trackEnd
-        ? BoardGeometry.absoluteSquare(color, finalPos)
-        : -1;
-    if (abs >= 0 && !BoardGeometry.safeSquares.contains(abs)) {
-      for (final other in BoardGeometry.colors) {
-        if (other == color || !allTokens.containsKey(other)) continue;
-        final offset = BoardGeometry.startOffsets[other]!;
-        final oppTokens = allTokens[other]!;
-        for (var i = 0; i < oppTokens.length; i++) {
-          final p = oppTokens[i];
-          if (p < 0 || p > trackEnd) continue;
-          if ((offset + p) % 52 == abs) {
-            oppTokens[i] = basePos;
-            captured = true;
-            victims.add(CapturedToken(color: other, tokenIndex: i, fromPos: p));
-            if (!capturedColors.contains(other)) capturedColors.add(other);
+  static MoveResult _resolveMove(
+    Map<String, List<int>> allTokens,
+    String color,
+    int finalPos,
+    int from,
+    LudoTrack track,
+  ) {
+    final capturedColors = <String>{};
+    final victims = <CapturedToken>[];
+    if (track.isOnRing(finalPos) && !track.isSafe(color, finalPos)) {
+      final square = track.absoluteSquare(color, finalPos);
+      for (final other in track.startOffsets.keys) {
+        final opponentTokens = allTokens[other];
+        if (other == color || opponentTokens == null) continue;
+        for (var i = 0; i < opponentTokens.length; i++) {
+          final position = opponentTokens[i];
+          if (!track.isOnRing(position) ||
+              track.absoluteSquare(other, position) != square) {
+            continue;
           }
+          opponentTokens[i] = basePos;
+          capturedColors.add(other);
+          victims.add(
+              CapturedToken(color: other, tokenIndex: i, fromPos: position));
         }
       }
     }
 
     return MoveResult(
-      from: -2,
+      from: from,
       to: finalPos,
-      captured: captured,
-      capturedColors: capturedColors,
+      captured: victims.isNotEmpty,
+      capturedColors: capturedColors.toList(),
       victims: victims,
-      reachedHome: finalPos == homeDone,
-      finished: allTokens[color]!.every((p) => p == homeDone),
+      reachedHome: finalPos == track.home,
+      finished: isFinished(allTokens[color]!, track: track),
     );
   }
 
-  static int tokensHome(List<int> tokens) =>
-      tokens.where((p) => p == homeDone).length;
+  static int tokensHome(List<int> tokens,
+          {LudoTrack track = BoardGeometry.track}) =>
+      tokens.where((p) => p == track.home).length;
 
-  static int progressOf(List<int> tokens) => tokens
-      .where((p) => p != basePos)
-      .fold(0, (sum, p) => sum + (p == homeDone ? trackEnd + 6 : p));
+  static int progressOf(List<int> tokens) =>
+      tokens.where((p) => p != basePos).fold(0, (sum, p) => sum + p);
 
   static String nextColor(
     List<String> order,
     String current,
-    Map<String, List<int>> tokens,
-  ) {
+    Map<String, List<int>> tokens, {
+    LudoTrack track = BoardGeometry.track,
+  }) {
     final index = order.indexOf(current);
     for (var step = 1; step <= order.length; step++) {
       final candidate = order[(index + step) % order.length];
-      if (!isFinished(tokens[candidate]!)) return candidate;
+      if (!isFinished(tokens[candidate]!, track: track)) return candidate;
     }
     return current;
   }

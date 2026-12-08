@@ -36,6 +36,7 @@ class _RoomsBody extends StatefulWidget {
 
 class _RoomsBodyState extends State<_RoomsBody> {
   final TextEditingController _codeController = TextEditingController();
+  int _roomSize = 2;
 
   @override
   void dispose() {
@@ -44,63 +45,38 @@ class _RoomsBodyState extends State<_RoomsBody> {
   }
 
   Future<void> _createRoom(RoomProvider rooms) async {
-    final nameController = TextEditingController(text: 'My Room');
-    var maxPlayers = 4;
-    final created = await showDialog<bool>(
+    final maxPlayers = _roomSize;
+    var name = 'My Room';
+    final roomName = await showDialog<String>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          backgroundColor: AppColors.navyLight,
-          title: const Text('Create room'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                decoration: const InputDecoration(labelText: 'Room name'),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  const Text('Players'),
-                  const Spacer(),
-                  for (final count in [2, 3, 4])
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: ChoiceChip(
-                        label: Text('$count'),
-                        selected: maxPlayers == count,
-                        onSelected: (_) => setState(() => maxPlayers = count),
-                        selectedColor: AppColors.gold,
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Create'),
-            ),
-          ],
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.navyLight,
+        title: Text('Create ${maxPlayers}P room'),
+        content: TextFormField(
+          initialValue: name,
+          maxLength: 100,
+          onChanged: (value) => name = value,
+          decoration: const InputDecoration(labelText: 'Room name'),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, name.trim()),
+            child: const Text('Create'),
+          ),
+        ],
       ),
     );
 
-    if (created == true && mounted) {
-      final ok = await rooms.createRoom(
-        name: nameController.text.trim().isEmpty
-            ? 'My Room'
-            : nameController.text.trim(),
-        maxPlayers: maxPlayers,
-      );
-      if (ok && mounted) _openWaiting();
-    }
+    if (!mounted || roomName == null) return;
+    final ok = await rooms.createRoom(
+      name: roomName.isEmpty ? 'My Room' : roomName,
+      maxPlayers: maxPlayers,
+    );
+    if (ok && mounted) _openWaiting();
   }
 
   Future<void> _joinByCode(RoomProvider rooms) async {
@@ -121,126 +97,145 @@ class _RoomsBodyState extends State<_RoomsBody> {
   }
 
   void _openWaiting() {
-    final code = context.read<RoomProvider>().room?.code;
+    final rooms = context.read<RoomProvider>();
+    final code = rooms.room?.code;
+    rooms.disconnect();
     Navigator.of(context)
         .push(
-          MaterialPageRoute(
-            builder: (_) => WaitingRoomScreen(roomCode: code),
-          ),
-        )
+      MaterialPageRoute(
+        builder: (_) => WaitingRoomScreen(roomCode: code),
+      ),
+    )
         .then((_) {
-          if (mounted) context.read<RoomProvider>().loadOpenRooms();
-        });
+      if (mounted) context.read<RoomProvider>().loadOpenRooms();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     return Consumer<RoomProvider>(
-      builder: (context, rooms, _) => Scaffold(
-        body: Container(
-          decoration: const BoxDecoration(gradient: AppColors.backgroundGradient),
-          child: SafeArea(
-            child: RefreshIndicator(
-              onRefresh: rooms.loadOpenRooms,
-              color: AppColors.gold,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(18),
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.arrow_back_ios_new,
-                            color: Colors.white),
-                      ),
-                      const SizedBox(width: 6),
-                      const Text('Online Rooms',
-                          style: TextStyle(
-                              fontSize: 20, fontWeight: FontWeight.w900)),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _codeController,
-                          textCapitalization: TextCapitalization.characters,
-                          maxLength: 6,
-                          style: const TextStyle(letterSpacing: 3),
-                          decoration: const InputDecoration(
-                            counterText: '',
-                            labelText: 'Room code',
-                            hintText: 'ABC123',
-                            border: OutlineInputBorder(),
-                          ),
+      builder: (context, rooms, _) {
+        final openRooms = rooms.openRooms
+            .where((room) => room.maxPlayers == _roomSize)
+            .toList();
+        return Scaffold(
+          body: Container(
+            decoration:
+                const BoxDecoration(gradient: AppColors.backgroundGradient),
+            child: SafeArea(
+              child: RefreshIndicator(
+                onRefresh: rooms.loadOpenRooms,
+                color: AppColors.gold,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(18),
+                  children: [
+                    Row(
+                      children: [
+                        IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Icons.arrow_back_ios_new,
+                              color: Colors.white),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      GestureDetector(
-                        onTap: () => _joinByCode(rooms),
-                        child: Container(
-                          height: 52,
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            gradient: AppColors.goldGradient,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Text('Join',
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFF4A2C00))),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  PrimaryButton(
-                    label: 'Create new room',
-                    onPressed: () => _createRoom(rooms),
-                  ),
-                  if (rooms.error != null) ...[
+                        const SizedBox(width: 6),
+                        const Text('Online Multiplayer',
+                            style: TextStyle(
+                                fontSize: 20, fontWeight: FontWeight.w900)),
+                      ],
+                    ),
                     const SizedBox(height: 10),
-                    Text(rooms.error!,
-                        style:
-                            const TextStyle(color: AppColors.red, fontSize: 13)),
-                  ],
-                  const SizedBox(height: 22),
-                  Text('Open rooms',
-                      style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.7),
-                          fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  if (rooms.loading && rooms.openRooms.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(28),
-                      child: Center(
-                          child: CircularProgressIndicator(color: AppColors.gold)),
-                    )
-                  else if (rooms.openRooms.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        'No open rooms right now.\nCreate one and share the code!',
-                        textAlign: TextAlign.center,
+                    SegmentedButton<int>(
+                      segments: const [
+                        ButtonSegment(value: 2, label: Text('2P')),
+                        ButtonSegment(value: 4, label: Text('4P')),
+                      ],
+                      selected: {_roomSize},
+                      onSelectionChanged: (sizes) =>
+                          setState(() => _roomSize = sizes.single),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _codeController,
+                            textCapitalization: TextCapitalization.characters,
+                            maxLength: 6,
+                            style: const TextStyle(letterSpacing: 3),
+                            decoration: const InputDecoration(
+                              counterText: '',
+                              labelText: 'Room code',
+                              hintText: 'ABC123',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        GestureDetector(
+                          onTap: () => _joinByCode(rooms),
+                          child: Container(
+                            height: 52,
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              gradient: AppColors.goldGradient,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Text('Join',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF4A2C00))),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    PrimaryButton(
+                      label: 'Create ${_roomSize}P room',
+                      onPressed: () => _createRoom(rooms),
+                    ),
+                    if (rooms.error != null) ...[
+                      const SizedBox(height: 10),
+                      Text(rooms.error!,
+                          style: const TextStyle(
+                              color: AppColors.red, fontSize: 13)),
+                    ],
+                    const SizedBox(height: 22),
+                    Text('Open rooms',
                         style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.55)),
-                      ),
-                    )
-                  else
-                    for (final r in rooms.openRooms)
-                      _RoomTile(
-                        room: r,
-                        onJoin: r.isFull ? null : () => _joinRoom(rooms, r),
-                      ),
-                ],
+                            color: Colors.white.withValues(alpha: 0.7),
+                            fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    if (rooms.loading && openRooms.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(28),
+                        child: Center(
+                            child: CircularProgressIndicator(
+                                color: AppColors.gold)),
+                      )
+                    else if (openRooms.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          'No open ${_roomSize}P rooms yet.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.55)),
+                        ),
+                      )
+                    else
+                      for (final r in openRooms)
+                        _RoomTile(
+                          room: r,
+                          onJoin: r.isFull ? null : () => _joinRoom(rooms, r),
+                        ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -273,7 +268,8 @@ class _RoomTile extends StatelessWidget {
             ),
             child: Text(
               room.code,
-              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900),
+              style:
+                  const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900),
             ),
           ),
           const SizedBox(width: 12),
@@ -287,7 +283,8 @@ class _RoomTile extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w700)),
                 Text('${room.players.length}/${room.maxPlayers} players',
                     style: TextStyle(
-                        fontSize: 12, color: Colors.white.withValues(alpha: 0.6))),
+                        fontSize: 12,
+                        color: Colors.white.withValues(alpha: 0.6))),
               ],
             ),
           ),
@@ -345,6 +342,8 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
   @override
   void dispose() {
     _fallback?.cancel();
+    _provider.onClosed = null;
+    _provider.onGameStarted = null;
     _provider.disconnect();
     super.dispose();
   }
@@ -405,12 +404,11 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
     final room = _provider.room;
     if (room == null || _navigating) return;
     _navigating = true;
-    _fallback?.cancel();
     try {
       final gameRepo = di.sl<GameRepository>();
-      final game =
-          await gameRepo.start(mode: 'online', roomCode: room.code);
+      final game = await gameRepo.start(mode: 'online', roomCode: room.code);
       if (!mounted) return;
+      _fallback?.cancel();
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => OnlineGameScreen(gameId: game.id)),
       );
@@ -432,7 +430,9 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
       child: Consumer<RoomProvider>(builder: (context, rooms, _) {
         final room = rooms.room;
         final isHost = room?.hostId == myId;
-        final canStart = room != null && room.players.length >= 2;
+        final canStart = room != null &&
+            room.status == 'waiting' &&
+            room.players.length == room.maxPlayers;
 
         return Scaffold(
           body: Container(
@@ -484,8 +484,8 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
                             decoration: BoxDecoration(
                               color: Colors.black26,
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                  color: AppColors.gold, width: 1.4),
+                              border:
+                                  Border.all(color: AppColors.gold, width: 1.4),
                             ),
                             child: Column(
                               children: [
@@ -497,8 +497,7 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
                                             .withValues(alpha: 0.6))),
                                 const SizedBox(height: 4),
                                 Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.center,
+                                  mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     GestureDetector(
                                       onTap: _copyCode,
@@ -546,8 +545,7 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(Icons.ios_share,
-                                            size: 18,
-                                            color: Color(0xFF4A2C00)),
+                                            size: 18, color: Color(0xFF4A2C00)),
                                         SizedBox(width: 8),
                                         Text('Invite friends',
                                             style: TextStyle(
@@ -597,7 +595,9 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
                           const SizedBox(height: 12),
                           PrimaryButton(
                             label: isHost
-                                ? (canStart ? 'Start Game' : 'Need 2+ players')
+                                ? (canStart
+                                    ? 'Start Game'
+                                    : 'Waiting for ${room.maxPlayers} players')
                                 : (room.players.any(
                                         (p) => p.userId == myId && p.isReady)
                                     ? 'Not Ready'
@@ -728,14 +728,11 @@ class _SeatCardState extends State<_SeatCard>
           else
             Text('- empty seat -',
                 style: TextStyle(
-                    fontSize: 11,
-                    color: Colors.white.withValues(alpha: 0.35))),
+                    fontSize: 11, color: Colors.white.withValues(alpha: 0.35))),
         ],
       ),
     );
-    return widget.pulse
-        ? ScaleTransition(scale: _pulse, child: card)
-        : card;
+    return widget.pulse ? ScaleTransition(scale: _pulse, child: card) : card;
   }
 }
 

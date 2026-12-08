@@ -18,7 +18,10 @@ dependencies:
   audioplayers: ^6.1.0
   share_plus: ^13.3.0
   app_links: ^7.2.1
-  web_socket_channel: ^3.0.3
+  socket_io_client: ^3.1.6
+  flame: ^1.38.2
+  lottie: ^3.7.0
+  rive: ^0.14.11
 
 dev_dependencies:
   flutter_test:
@@ -29,3 +32,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/sounds/
+    - assets/animations/victory_confetti.json
+    - assets/animations/turn_ring.riv

@@ -21,6 +21,11 @@ class Room(Base):
     host = relationship("User")
     players = relationship("RoomPlayer", back_populates="room", cascade="all, delete-orphan")
 
+    @property
+    def player_limit(self) -> int:
+        # Older three-seat lobbies can fill a fourth seat under the current rules.
+        return 4 if self.max_players == 3 else self.max_players
+
 
 class RoomPlayer(Base):
     __tablename__ = "ludo_room_players"

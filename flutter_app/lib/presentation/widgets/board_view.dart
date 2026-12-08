@@ -2,11 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/constants/app_colors.dart';
 import '../../game/board_geometry.dart';
 import '../../game/ludo_engine.dart';
+import '../../game/six_player_board_geometry.dart';
 import 'board_painter.dart';
 import 'flame_burst.dart';
 import 'pawn_token.dart';
+import 'six_player_board_painter.dart';
 
 class BoardView extends StatefulWidget {
   const BoardView({
@@ -19,9 +22,10 @@ class BoardView extends StatefulWidget {
     this.boardFx,
     this.landings = const {},
     this.labels = const {},
+    this.sixPlayers = false,
   });
 
-  /// Map of color -> list of 4 positions (-1 base .. 57 home).
+  /// Four pawn positions relative to each player's start.
   final Map<String, List<int>> tokens;
   final String currentColor;
   final Set<int> movable;
@@ -39,6 +43,7 @@ class BoardView extends StatefulWidget {
 
   /// Latest visual event (kill flames / home sparkles).
   final BoardFx? boardFx;
+  final bool sixPlayers;
 
   @override
   State<BoardView> createState() => _BoardViewState();
@@ -61,17 +66,39 @@ class _BoardViewState extends State<BoardView> {
     _lastFxId = fx.id;
     _bursts.clear();
     for (final spot in fx.spots) {
-      final center = BoardGeometry.tokenCenter(
-        color: spot.color,
-        pos: spot.pos,
-        tokenIndex: spot.tokenIndex,
-        cell: cell,
-      );
+      final center = _tokenCenter(spot.color, spot.pos, spot.tokenIndex, cell);
       _bursts.add(_ActiveBurst(
         key: ValueKey('fx_${fx.id}_${spot.color}_${spot.tokenIndex}'),
         center: center,
         style: fx.kind == FxKind.flame ? FxStyle.flame : FxStyle.sparkle,
       ));
+    }
+  }
+
+  Offset _tokenCenter(String color, int position, int index, double cell) {
+    if (widget.sixPlayers) {
+      return SixPlayerBoardGeometry.tokenCenter(color, position, index) * cell;
+    }
+    return BoardGeometry.tokenCenter(
+        color: color, pos: position, tokenIndex: index, cell: cell);
+  }
+
+  bool _canMove(_TokenEntry entry) =>
+      entry.color == widget.currentColor &&
+      widget.movable.contains(entry.tokenIndex);
+
+  void _tapNearPawn(Offset tap, List<_TokenEntry> entries, double cell) {
+    var closestDistance = cell * 1.1;
+    _TokenEntry? closest;
+    for (final entry in entries.where(_canMove)) {
+      final distance = (entry.center - tap).distance;
+      if (distance < closestDistance) {
+        closest = entry;
+        closestDistance = distance;
+      }
+    }
+    if (closest != null) {
+      widget.onTokenTap?.call(closest.color, closest.tokenIndex);
     }
   }
 
@@ -83,9 +110,14 @@ class _BoardViewState extends State<BoardView> {
         // Ludo King gives the board a thin white margin, nothing more.
         const framePad = 5.0;
         final outer = constraints.biggest.shortestSide;
-        final labelStrip = labelStripFor(outer);
-        final side = outer - framePad * 2 - labelStrip * 2;
-        final cell = side / BoardGeometry.gridSize;
+        final labelStrip = widget.sixPlayers ? 0.0 : labelStripFor(outer);
+        final side = math.max(0.0, outer - framePad * 2 - labelStrip * 2);
+        final gridSize = widget.sixPlayers
+            ? SixPlayerBoardGeometry.gridSize
+            : BoardGeometry.gridSize;
+        final cell = side / gridSize;
+        final activeColor =
+            widget.highlightCurrent ? widget.currentColor : null;
 
         _consumeFx(cell);
 
@@ -93,12 +125,7 @@ class _BoardViewState extends State<BoardView> {
         final entries = <_TokenEntry>[];
         tokens.forEach((color, positions) {
           for (var i = 0; i < positions.length; i++) {
-            final center = BoardGeometry.tokenCenter(
-              color: color,
-              pos: positions[i],
-              tokenIndex: i,
-              cell: cell,
-            );
+            final center = _tokenCenter(color, positions[i], i, cell);
             entries.add(_TokenEntry(color, i, center));
           }
         });
@@ -132,8 +159,12 @@ class _BoardViewState extends State<BoardView> {
             framePad + labelStrip,
           ),
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(framePad * 0.6),
+            color: widget.sixPlayers ? const Color(0xFF243B6B) : Colors.white,
+            border: widget.sixPlayers
+                ? Border.all(color: AppColors.gold.withValues(alpha: 0.55))
+                : null,
+            borderRadius:
+                BorderRadius.circular(widget.sixPlayers ? 18 : framePad * 0.6),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: 0.45),
@@ -145,43 +176,54 @@ class _BoardViewState extends State<BoardView> {
           child: SizedBox(
             width: side,
             height: side,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: BoardPainter(
-                      activeColor:
-                          widget.highlightCurrent ? widget.currentColor : null,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: widget.sixPlayers &&
+                      widget.movable.isNotEmpty &&
+                      widget.onTokenTap != null
+                  ? (details) =>
+                      _tapNearPawn(details.localPosition, entries, cell)
+                  : null,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: CustomPaint(
+                      painter: widget.sixPlayers
+                          ? SixPlayerBoardPainter(
+                              activeColor: activeColor, labels: widget.labels)
+                          : BoardPainter(activeColor: activeColor),
                     ),
                   ),
-                ),
-                // Names live in the margin just outside each base, the way
-                // Ludo King writes "You" and "Bot" beside the board.
-                for (final e in _nameLabels(side, cell, labelStrip)) e,
-                for (final spot in _landingSpots(cell))
-                  _LandingHalo(
-                    key: ValueKey(
-                        'land_${widget.currentColor}_${spot.dx}_${spot.dy}'),
-                    center: spot,
-                    size: cell,
-                    color: BoardPainter.colorOf(widget.currentColor),
-                  ),
-                for (final e in entries) _token(e, cell),
-                for (final burst in _bursts)
-                  Positioned(
-                    key: burst.key,
-                    left: burst.center.dx - cell * 1.1,
-                    top: burst.center.dy - cell * 1.1,
-                    width: cell * 2.2,
-                    height: cell * 2.2,
-                    child: FlameBurst(
-                      size: cell * 2.2,
-                      style: burst.style,
-                      onFinished: () => _removeBurst(burst.key),
+                  // Names live in the margin just outside each base, the way
+                  // Ludo King writes "You" and "Bot" beside the board.
+                  if (!widget.sixPlayers)
+                    ..._nameLabels(side, cell, labelStrip),
+                  for (final spot in _landingSpots(cell))
+                    _LandingHalo(
+                      key: ValueKey(
+                          'land_${widget.currentColor}_${spot.dx}_${spot.dy}'),
+                      center: spot,
+                      size: cell,
+                      color: BoardPainter.colorOf(widget.currentColor),
                     ),
-                  ),
-              ],
+                  for (final e in entries.where((entry) => !_canMove(entry)))
+                    _token(e, cell),
+                  for (final e in entries.where(_canMove)) _token(e, cell),
+                  for (final burst in _bursts)
+                    Positioned(
+                      key: burst.key,
+                      left: burst.center.dx - cell * 1.1,
+                      top: burst.center.dy - cell * 1.1,
+                      width: cell * 2.2,
+                      height: cell * 2.2,
+                      child: FlameBurst(
+                        style: burst.style,
+                        onFinished: () => _removeBurst(burst.key),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         );
@@ -237,13 +279,7 @@ class _BoardViewState extends State<BoardView> {
     final seen = <int>{};
     final spots = <Offset>[];
     for (final pos in widget.landings) {
-      final c = BoardGeometry.tokenCenter(
-        color: widget.currentColor,
-        pos: pos,
-        // Landings are never in a yard, so the slot index cannot shift them.
-        tokenIndex: 0,
-        cell: cell,
-      );
+      final c = _tokenCenter(widget.currentColor, pos, 0, cell);
       final key = (c.dx * 4).round() * 100000 + (c.dy * 4).round();
       if (seen.add(key)) spots.add(c);
     }
@@ -259,8 +295,7 @@ class _BoardViewState extends State<BoardView> {
 
   Widget _token(_TokenEntry entry, double cell) {
     final color = BoardPainter.colorOf(entry.color);
-    final isMine = entry.color == widget.currentColor;
-    final canMove = isMine && widget.movable.contains(entry.tokenIndex);
+    final canMove = _canMove(entry);
     final size = cell * 0.86;
 
     return _HoppingToken(
@@ -382,10 +417,10 @@ class _HoppingTokenState extends State<_HoppingToken>
 
   @override
   Widget build(BuildContext context) {
-    // A gentle lift, not a bounce. The token glides cell to cell and its
-    // shadow softens underneath; anything springier reads as the piece
-    // jumping on its own rather than being placed.
-    final arc = _started && !_teleport ? math.sin(_t * math.pi) : 0.0;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final center = reduceMotion ? widget.center : _current;
+    final arc =
+        _started && !_teleport && !reduceMotion ? math.sin(_t * math.pi) : 0.0;
     final size = widget.size;
     final scale = 1.0 + arc * 0.05;
 
@@ -415,28 +450,22 @@ class _HoppingTokenState extends State<_HoppingToken>
       );
     }
 
-    Widget body = Transform.translate(
-      offset: Offset(
-        _current.dx - size / 2,
-        _current.dy - size * footRatio + size * seatDrop,
-      ),
-      child: Transform.scale(
-        scale: scale,
-        // Keep the feet pinned while the body stretches on the way up.
-        child: Transform.translate(
-          offset: Offset(0, size * footRatio * (1 - scale)),
-          child: pawn,
-        ),
+    Widget body = Transform.scale(
+      scale: scale,
+      // Keep the feet pinned while the body stretches on the way up.
+      child: Transform.translate(
+        offset: Offset(0, size * footRatio * (1 - scale)),
+        child: pawn,
       ),
     );
 
-    if (widget.pulse) {
+    if (widget.pulse && !reduceMotion) {
       body = ScaleTransition(scale: _pulseScale, child: body);
     }
 
     return Positioned(
-      left: 0,
-      top: 0,
+      left: center.dx - size / 2,
+      top: center.dy - size * footRatio + size * seatDrop,
       width: size,
       height: size * (footRatio + 0.1),
       child: body,

@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_app/game/board_geometry.dart';
+import 'package:flutter_app/game/game_controller.dart';
 import 'package:flutter_app/game/ludo_ai.dart';
 import 'package:flutter_app/game/ludo_engine.dart';
+import 'package:flutter_app/game/six_player_board_geometry.dart';
 
 void main() {
   group('LudoEngine', () {
@@ -13,8 +15,8 @@ void main() {
       expect(LudoEngine.legalTargets(LudoEngine.initialTokens(), 3),
           [null, null, null, null]);
       // With a six every base token may enter the board.
-      expect(LudoEngine.legalTargets(LudoEngine.initialTokens(), 6),
-          [0, 0, 0, 0]);
+      expect(
+          LudoEngine.legalTargets(LudoEngine.initialTokens(), 6), [0, 0, 0, 0]);
     });
 
     test('exact roll required to finish at 57', () {
@@ -106,6 +108,76 @@ void main() {
     });
   });
 
+  group('Six-player Ludo', () {
+    const track = SixPlayerBoardGeometry.track;
+    const colors = SixPlayerBoardGeometry.colors;
+
+    test('each color starts safely and enters its own lane after a full loop',
+        () {
+      final ring = {
+        for (var square = 0; square < track.length; square++)
+          SixPlayerBoardGeometry.ringCenter(square)
+      };
+      expect(ring, hasLength(48));
+      for (var side = 0; side < colors.length; side++) {
+        final color = colors[side];
+        expect(track.isSafe(color, 0), isTrue);
+        expect(track.absoluteSquare(color, track.length - 1), side * 8);
+        expect(SixPlayerBoardGeometry.tokenCenter(color, track.length, 0),
+            SixPlayerBoardGeometry.laneCenter(side, 0));
+      }
+    });
+
+    test('the extra colors can be captured on ordinary tiles', () {
+      final tokens = {
+        'red': [40, -1, -1, -1],
+        'orange': [2, 0, -1, -1],
+      };
+      final capture = LudoEngine.applyMove(tokens, 'red', 0, 2, track: track);
+      expect(capture.capturedColors, ['orange']);
+      expect(tokens['orange'], [-1, 0, -1, -1]);
+      tokens['red']![0] = 38;
+      final safe = LudoEngine.applyMove(tokens, 'red', 0, 2, track: track);
+      expect(safe.captured, isFalse);
+      expect(tokens['orange']![1], 0);
+    });
+
+    test('exact home roll finishes the fourth pawn', () {
+      final tokens = {
+        'purple': [track.home - 2, track.home, track.home, track.home]
+      };
+      expect(LudoEngine.legalTargets(tokens['purple']!, 3, track: track),
+          [null, null, null, null]);
+      final move = LudoEngine.applyMove(tokens, 'purple', 0, 2, track: track);
+      expect(move.finished, isTrue);
+      expect(LudoEngine.tokensHome(tokens['purple']!, track: track), 4);
+    });
+
+    testWidgets('turns cycle through all six players on one device',
+        (tester) async {
+      final controller = GameController(participants: [
+        for (final color in colors)
+          Participant(color: color, name: color, isCpu: false),
+      ]);
+      addTearDown(controller.dispose);
+      await controller.start();
+      expect(
+          controller.tokens.values.expand((pieces) => pieces), hasLength(24));
+      for (final color in colors) {
+        expect(controller.currentColor, color);
+        expect(controller.canRoll, isTrue);
+        controller.tokens[color]![0] = 0;
+        controller.phase = GamePhase.choosingMove;
+        controller.diceValue = 1;
+        controller.movable = {0};
+        final move = controller.moveToken(0);
+        await tester.pump(const Duration(milliseconds: 105));
+        await move;
+      }
+      expect(controller.currentColor, colors.first);
+    });
+  });
+
   group('LudoAi', () {
     test('prefers the finishing move', () {
       final state = {
@@ -123,8 +195,8 @@ void main() {
       };
       // dice 5 -> token0 lands on abs 15 where blue sits (not safe),
       // token1 advances to abs 35 with nothing there.
-      final choice =
-          LudoAi.chooseMove(state, 'red', 5, LudoEngine.legalTargets(state['red']!, 5));
+      final choice = LudoAi.chooseMove(
+          state, 'red', 5, LudoEngine.legalTargets(state['red']!, 5));
       expect(choice, 0);
     });
   });

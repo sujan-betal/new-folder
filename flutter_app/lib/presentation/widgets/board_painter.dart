@@ -34,6 +34,10 @@ class BoardPainter extends CustomPainter {
         return AppColors.green;
       case 'yellow':
         return AppColors.yellow;
+      case 'purple':
+        return AppColors.purple;
+      case 'orange':
+        return AppColors.orange;
       default:
         return AppColors.blue;
     }

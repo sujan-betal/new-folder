@@ -14,6 +14,8 @@ class AppColors {
   static const Color green = Color(0xFF43A047);
   static const Color yellow = Color(0xFFFDDD24);
   static const Color blue = Color(0xFF29B6F6);
+  static const Color purple = Color(0xFFA46CEB);
+  static const Color orange = Color(0xFFF08039);
 
   static const LinearGradient backgroundGradient = LinearGradient(
     begin: Alignment.topCenter,

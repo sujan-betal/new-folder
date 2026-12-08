@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 
 import '../../core/network/realtime_client.dart';
@@ -38,7 +36,8 @@ class RoomProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> createRoom({required String name, required int maxPlayers}) async {
+  Future<bool> createRoom(
+      {required String name, required int maxPlayers}) async {
     loading = true;
     error = null;
     notifyListeners();
@@ -94,52 +93,37 @@ class RoomProvider extends ChangeNotifier {
   void _subscribe() {
     final code = room?.code;
     if (code == null) return;
-    _realtime.onData = _handleFrame;
-    _realtime.connect('/api/v1/ws/room/$code');
+    _realtime.connectRoom(code, _handleState);
   }
 
-  Future<void> _handleFrame(String raw) async {
-    try {
-      final msg = jsonDecode(raw) as Map<String, dynamic>;
-      if (msg['kind'] != 'room') return;
+  void _handleState(Map<String, dynamic> message) {
+    if (message['closed'] == true) {
+      room = null;
+      _realtime.disconnect();
+      notifyListeners();
+      onClosed?.call();
+      return;
+    }
 
-      if (msg['closed'] == true) {
-        if (room != null) {
-          room = null;
-          notifyListeners();
-        }
-        onClosed?.call();
-        return;
-      }
+    final data = message['room'];
+    if (data is Map) {
+      _applyRoom(RoomModel.fromJson(Map<String, dynamic>.from(data)));
+    }
+  }
 
-      final roomData = msg['room'] as Map<String, dynamic>?;
-      final started = msg['game_started'] == true;
-      if (roomData == null) return;
-
-      final fresh = RoomModel.fromJson(roomData);
-      final changed = fresh.players.length != room?.players.length ||
-          fresh.players.toString() != room?.players.toString() ||
-          fresh.status != room?.status;
-
-      room = fresh;
-      if (changed) notifyListeners();
-
-      if (started && fresh.activeGameId != null) {
-        onGameStarted?.call(fresh.activeGameId!);
-      }
-    } catch (_) {}
+  void _applyRoom(RoomModel fresh) {
+    room = fresh;
+    notifyListeners();
+    final activeGameId = fresh.activeGameId;
+    if (activeGameId != null) onGameStarted?.call(activeGameId);
   }
 
   Future<void> refresh() async {
-    if (room == null) return;
+    final current = room;
+    if (current == null || _realtime.isReady) return;
     try {
-      final fresh = await _repository.get(room!.code);
-      final changed =
-          fresh.players.length != room!.players.length ||
-              fresh.players.toString() != room!.players.toString() ||
-              fresh.status != room!.status;
-      room = fresh;
-      if (changed) notifyListeners();
+      final fresh = await _repository.get(current.code);
+      if (identical(room, current) && !_realtime.isReady) _applyRoom(fresh);
     } catch (_) {}
   }
 

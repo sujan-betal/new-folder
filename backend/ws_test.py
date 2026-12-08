@@ -1,6 +1,6 @@
 """Real-time (WebSocket) end-to-end check for rooms and online games.
 
-Brings up the app against a scratch SQLite DB and verifies:
+Brings up the app against an in-memory SQLite DB and verifies:
   1. Host creates a room and opens a WS room stream.
   2. Guest joins -> the host's stream receives a live 'room' push.
   3. Host starts the game -> the guest's stream receives a
@@ -14,7 +14,7 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./_ws_test.db"
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

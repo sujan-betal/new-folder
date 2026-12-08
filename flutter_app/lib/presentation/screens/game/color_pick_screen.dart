@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/sound/haptics.dart';
 import '../../../core/sound/sound_manager.dart';
-import '../../../game/board_geometry.dart';
+import '../../widgets/board_painter.dart';
 import '../../widgets/pawn_token.dart';
 
 /// Pick your colour before a match, the way Ludo King asks before dropping you
@@ -12,12 +12,11 @@ import '../../widgets/pawn_token.dart';
 class ColorPickScreen extends StatefulWidget {
   const ColorPickScreen({
     super.key,
-    required this.playerCount,
+    required this.colors,
     required this.vsCpu,
   });
 
-  /// 2, 3 or 4 seats.
-  final int playerCount;
+  final List<String> colors;
 
   /// True when the other seats are computer players.
   final bool vsCpu;
@@ -27,16 +26,7 @@ class ColorPickScreen extends StatefulWidget {
 }
 
 class _ColorPickScreenState extends State<ColorPickScreen> {
-  late String _picked = BoardGeometry.colors.first;
-
-  /// Colours still open: the picked one plus one per empty seat.
-  List<String> get _available {
-    // Two players sit diagonally, matching how Ludo King pairs a 2-player game.
-    final base = widget.playerCount == 2
-        ? ['red', 'yellow']
-        : BoardGeometry.colors.take(widget.playerCount).toList();
-    return base;
-  }
+  late String _picked = widget.colors.first;
 
   @override
   Widget build(BuildContext context) {
@@ -84,7 +74,7 @@ class _ColorPickScreenState extends State<ColorPickScreen> {
                           crossAxisSpacing: 16,
                           childAspectRatio: 1.15,
                           children: [
-                            for (final c in _available)
+                            for (final c in widget.colors)
                               _ColorCard(
                                 colorName: c,
                                 selected: c == _picked,
@@ -122,7 +112,7 @@ class _ColorPickScreenState extends State<ColorPickScreen> {
           ),
           Expanded(
             child: Text(
-              '${widget.playerCount} players',
+              '${widget.colors.length} players',
               style: const TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
@@ -185,7 +175,7 @@ class _ColorCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = _colorOf(colorName);
+    final color = BoardPainter.colorOf(colorName);
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
@@ -255,18 +245,5 @@ class _ColorCard extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  static Color _colorOf(String name) {
-    switch (name) {
-      case 'red':
-        return AppColors.red;
-      case 'green':
-        return AppColors.green;
-      case 'yellow':
-        return AppColors.yellow;
-      default:
-        return AppColors.blue;
-    }
   }
 }

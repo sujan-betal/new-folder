@@ -200,7 +200,7 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
     final waiting = game.diceValue == null;
 
     final movable = provider.movableForMe;
-    final landings = isMe && !waiting && game.diceValue != null
+    final landings = isMe && movable.isNotEmpty && game.diceValue != null
         ? LudoEngine.landingPositions(game.tokens[current]!, game.diceValue!)
         : const <int>{};
 
@@ -220,12 +220,12 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
         name: provider.nameOf(color),
         avatar: provider.avatarOf(color),
         tokensHome: provider.tokensHomeOf(color),
-        diceValue: game.diceValue ?? 1,
-        rolling: active && waiting && provider.busy,
+        diceValue: provider.diceFaceOf(color),
+        rolling: provider.isRolling(color),
         prompt: !active
             ? DicePrompt.waiting
             : (waiting ? DicePrompt.roll : DicePrompt.pickToken),
-        onRollTap: active ? provider.rollDice : null,
+        onRollTap: active && isMe ? provider.rollDice : null,
         pinFirst: BoardGeometry.baseOrigins[color]!.dx >= 4,
       );
     }
@@ -258,7 +258,7 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
               child: AspectRatio(
                 aspectRatio: 1,
                 child: BoardView(
-                  tokens: game.tokens,
+                  tokens: provider.displayTokens,
                   currentColor: current,
                   movable: movable,
                   landings: landings,

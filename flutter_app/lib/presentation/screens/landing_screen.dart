@@ -7,6 +7,7 @@ import '../../data/models/user_model.dart';
 import '../../data/repositories/shop_repository.dart';
 import '../../game/board_geometry.dart';
 import '../../game/game_controller.dart';
+import '../../game/six_player_board_geometry.dart';
 import '../../injection_container.dart' as di;
 import '../../logic/providers/auth_provider.dart';
 import '../screens/leaderboard_screen.dart';
@@ -185,17 +186,6 @@ class _LandingScreenState extends State<LandingScreen>
                                                     const RoomsScreen()),
                                           )),
                                 ),
-                                const SizedBox(height: 14),
-                                MenuButton(
-                                  icon: Icons.meeting_room_outlined,
-                                  label: AppStrings.privateRoom,
-                                  onTap: () => _requireAuth(
-                                      () => Navigator.of(context).push(
-                                            MaterialPageRoute(
-                                                builder: (_) =>
-                                                    const RoomsScreen()),
-                                          )),
-                                ),
                               ],
                             ),
                             _bottomBar(context, user),
@@ -215,24 +205,24 @@ class _LandingScreenState extends State<LandingScreen>
 
   Future<void> _startLocalFlow({required bool vsCpu}) async {
     var count = 2;
+    final playerCounts = vsCpu ? const [2, 4] : const [2, 4, 6];
     final chosen = await showDialog<int>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           backgroundColor: AppColors.navyLight,
-          title: Text(vsCpu ? 'CPU opponents' : 'Players'),
-          content: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          title:
+              Text(vsCpu ? 'Players including you' : 'Players on this phone'),
+          content: Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 10,
             children: [
-              for (final c in [2, 3, 4])
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: ChoiceChip(
-                    label: Text('$c'),
-                    selected: count == c,
-                    onSelected: (_) => setState(() => count = c),
-                    selectedColor: AppColors.gold,
-                  ),
+              for (final c in playerCounts)
+                ChoiceChip(
+                  label: Text('${c}P'),
+                  selected: count == c,
+                  onSelected: (_) => setState(() => count = c),
+                  selectedColor: AppColors.gold,
                 ),
             ],
           ),
@@ -251,33 +241,36 @@ class _LandingScreenState extends State<LandingScreen>
     );
     if (!mounted || chosen == null) return;
 
-    // Ludo King asks which colour you want before the board appears.
+    final colors = switch (chosen) {
+      2 => const ['red', 'yellow'],
+      6 => SixPlayerBoardGeometry.colors,
+      _ => BoardGeometry.colors,
+    };
     final color = await Navigator.of(context).push<String>(
       MaterialPageRoute(
-        builder: (_) => ColorPickScreen(playerCount: chosen, vsCpu: vsCpu),
+        builder: (_) => ColorPickScreen(colors: colors, vsCpu: vsCpu),
       ),
     );
     if (!mounted || color == null) return;
-    _launchLocalGame(chosen, myColor: color, vsCpu: vsCpu);
+    _launchLocalGame(colors, myColor: color, vsCpu: vsCpu);
   }
 
   void _launchLocalGame(
-    int playerCount, {
+    List<String> colors, {
     required String myColor,
     required bool vsCpu,
   }) {
-    // Two players sit diagonally (Red vs Yellow), as Ludo King does.
-    final colors = playerCount == 2
-        ? (myColor == 'yellow' ? ['red', 'yellow'] : ['red', 'yellow'])
-        : BoardGeometry.colors.take(playerCount).toList();
-    // The picked colour always belongs to the human; the rest are the bots.
-    final order = <String>[myColor, ...colors.where((c) => c != myColor)];
+    final start = colors.indexOf(myColor);
+    final order = [...colors.skip(start), ...colors.take(start)];
 
     final participants = <Participant>[];
     for (var i = 0; i < order.length; i++) {
       if (vsCpu && i > 0) {
-        participants
-            .add(Participant(color: order[i], name: 'CPU', isCpu: true));
+        participants.add(Participant(
+          color: order[i],
+          name: colors.length == 2 ? 'CPU' : 'CPU $i',
+          isCpu: true,
+        ));
       } else {
         participants.add(Participant(
           color: order[i],

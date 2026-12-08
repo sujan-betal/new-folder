@@ -1,14 +1,4 @@
-"""In-process pub/sub hub for real-time room & game updates.
-
-FastAPI ships one event loop per process, so simple in-memory bookkeeping is
-safe. Every WebSocket client subscribes to one topic (`room:<code>` or
-`game:<id>`); any server code publishes JSON blobs to that topic and the hub
-forwards them to every connected socket best-effort.
-
-Topics are also *retained*: a late subscriber immediately receives the last
-published payload so it never misses a state change (and no request/poll loop
-is needed to bootstrap the socket).
-"""
+"""Publish room and game snapshots to Socket.IO and legacy WebSockets."""
 
 from __future__ import annotations
 
@@ -17,7 +7,21 @@ import json
 import logging
 from typing import Any
 
+import socketio
+
+from src.config.settings import settings
+
 logger = logging.getLogger("ws_hub")
+
+socket_server = socketio.AsyncServer(
+    async_mode="asgi", cors_allowed_origins=settings.CORS_ORIGINS
+)
+_socket_topic_locks = tuple(asyncio.Lock() for _ in range(32))
+
+
+def socket_topic_lock(topic: str) -> asyncio.Lock:
+    """Order the initial snapshot and subsequent Socket.IO updates together."""
+    return _socket_topic_locks[hash(topic) % len(_socket_topic_locks)]
 
 
 class _Topic:
@@ -73,7 +77,10 @@ async def unsubscribe(name: str, websocket: Any) -> None:
 
 
 async def publish(name: str, payload: dict[str, Any]) -> None:
-    """Retain + fan out a payload to every subscriber of the topic."""
+    """Fan out a snapshot to Socket.IO and older WebSocket clients."""
+    async with socket_topic_lock(name):
+        await socket_server.emit(f"{payload['kind']}_state", payload, to=name)
+
     topic = await _get_topic(name)
     async with topic.lock:
         topic.retained = payload

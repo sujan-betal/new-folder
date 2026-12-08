@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:rive/rive.dart' as rive;
 
 import '../../core/constants/app_colors.dart';
 import 'board_painter.dart';
@@ -54,9 +55,18 @@ class PlayerDock extends StatelessWidget {
     final color = BoardPainter.colorOf(colorName);
     final active = prompt != DicePrompt.waiting;
 
-    final pin = SizedBox(
-      width: 30,
-      child: PawnToken(size: 28, color: color, glowing: active),
+    final pin = SizedBox.square(
+      dimension: 30,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          PawnToken(size: 28, color: color, glowing: active),
+          if (active && !MediaQuery.disableAnimationsOf(context))
+            const Positioned(
+                left: -5, top: -5, width: 40, height: 40, child: _TurnRing()),
+        ],
+      ),
     );
     final die = DiceWidget(
       value: diceValue <= 0 ? 1 : diceValue,
@@ -142,5 +152,63 @@ class PlayerDock extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _TurnRing extends StatefulWidget {
+  const _TurnRing();
+
+  @override
+  State<_TurnRing> createState() => _TurnRingState();
+}
+
+class _TurnRingState extends State<_TurnRing> {
+  rive.File? _file;
+  rive.RiveWidgetController? _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRing();
+  }
+
+  Future<void> _loadRing() async {
+    try {
+      final initialized = await rive.RiveNative.init().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => false,
+      );
+      if (!mounted || !initialized) return;
+
+      final file = await rive.File.asset(
+        'assets/animations/turn_ring.riv',
+        riveFactory: rive.Factory.flutter,
+      );
+      if (file == null) return;
+      if (!mounted) {
+        file.dispose();
+        return;
+      }
+
+      _file = file;
+      final controller = rive.RiveWidgetController(file);
+      setState(() => _controller = controller);
+    } catch (error) {
+      debugPrint('Could not load the turn ring: $error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (controller == null) return const SizedBox.expand();
+    return IgnorePointer(child: rive.RiveWidget(controller: controller));
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    _file?.dispose();
+    super.dispose();
   }
 }

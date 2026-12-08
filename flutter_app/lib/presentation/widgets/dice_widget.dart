@@ -52,18 +52,15 @@ class _DiceWidgetState extends State<DiceWidget>
   late Animation<double> _bounceAnim;
 
   int _displayValue = 1;
-  bool _wasRolling = false;
   double _spinDir = 1;
   int _seed = 3;
-  int _tumblePhaseCount = 0;
 
   @override
   void initState() {
     super.initState();
     _displayValue = widget.value <= 0 ? 1 : widget.value;
-    _wasRolling = widget.rolling;
     _buildAnimations();
-    if (_wasRolling) _beginRoll();
+    if (widget.rolling) _beginRoll();
   }
 
   void _buildAnimations() {
@@ -168,15 +165,12 @@ class _DiceWidgetState extends State<DiceWidget>
   @override
   void didUpdateWidget(covariant DiceWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.rolling && !_wasRolling) {
+    if (widget.rolling && !oldWidget.rolling) {
       _seed = (_displayValue * 7 + widget.size.round()) % 13 + 2;
       _buildAnimations();
       _beginRoll();
     }
-    _wasRolling = widget.rolling;
-    if (!widget.rolling && widget.value > 0 && !_controller.isAnimating) {
-      _displayValue = widget.value;
-    }
+    if (widget.value > 0) _displayValue = widget.value;
   }
 
   @override
@@ -187,6 +181,7 @@ class _DiceWidgetState extends State<DiceWidget>
 
   @override
   Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.enabled ? widget.onTap : null,
@@ -194,8 +189,7 @@ class _DiceWidgetState extends State<DiceWidget>
         animation: _controller,
         builder: (context, _) {
           final t = _controller.value;
-          final rollingNow =
-              widget.rolling || (_controller.isAnimating && _wasRolling);
+          final rollingNow = _controller.isAnimating && !reduceMotion;
 
           var value = _displayValue;
           double tilt = 0;
@@ -252,12 +246,12 @@ class _DiceWidgetState extends State<DiceWidget>
 
     if (t < 0.55) {
       // Fast tumble: change face every ~60ms equivalent
-      _tumblePhaseCount = (t * 18).floor();
-      return 1 + (_tumblePhaseCount * 5 + _seed) % 6;
+      final phaseCount = (t * 18).floor();
+      return 1 + (phaseCount * 5 + _seed) % 6;
     } else if (t < 0.72) {
       // Decelerating: slower face changes
-      _tumblePhaseCount = (t * 10).floor();
-      return 1 + (_tumblePhaseCount * 3 + _seed) % 6;
+      final phaseCount = (t * 10).floor();
+      return 1 + (phaseCount * 3 + _seed) % 6;
     } else {
       // Almost settled: flash between current and target
       final showTarget = (t * 20).floor().isEven;

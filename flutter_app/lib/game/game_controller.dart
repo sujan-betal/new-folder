@@ -8,6 +8,7 @@ import '../core/sound/sound_manager.dart';
 import 'board_geometry.dart';
 import 'ludo_ai.dart';
 import 'ludo_engine.dart';
+import 'six_player_board_geometry.dart';
 
 enum GamePhase { awaitingRoll, rolling, choosingMove, moving, finished }
 
@@ -38,7 +39,7 @@ class GameController extends ChangeNotifier {
   late Map<String, List<int>> tokens = {
     for (final p in participants) p.color: LudoEngine.initialTokens()
   };
-  String _current = BoardGeometry.colors.first;
+  late String _current = _order.first;
   int _currentIndex = 0;
 
   GamePhase phase = GamePhase.awaitingRoll;
@@ -52,6 +53,10 @@ class GameController extends ChangeNotifier {
   bool disposed = false;
 
   String get currentColor => _current;
+  bool get isSixPlayerMatch =>
+      participants.length == SixPlayerBoardGeometry.colors.length;
+  late final track =
+      isSixPlayerMatch ? SixPlayerBoardGeometry.track : BoardGeometry.track;
   Participant get currentParticipant => participants[_currentIndex];
   bool get isHumanTurn =>
       phase != GamePhase.finished && !currentParticipant.isCpu;
@@ -69,7 +74,7 @@ class GameController extends ChangeNotifier {
   /// Tapping the dice always answers: if the roll is not allowed yet the
   /// player gets the "not yet" cue instead of silence.
   Future<void> roll() async {
-    if (phase != GamePhase.awaitingRoll) {
+    if (!canRoll) {
       SoundManager.instance.invalid();
       Haptics.instance.error();
       return;
@@ -98,7 +103,8 @@ class GameController extends ChangeNotifier {
     movable = {};
 
     final color = _current;
-    final targets = LudoEngine.legalTargets(tokens[color]!, value);
+    final targets =
+        LudoEngine.legalTargets(tokens[color]!, value, track: track);
 
     if (value == 6) {
       _sixStreak += 1;
@@ -169,8 +175,7 @@ class GameController extends ChangeNotifier {
       SoundManager.instance.release();
       Haptics.instance.heavy();
     }
-    var target = fromBase ? 0 : start + value;
-    if (target > LudoEngine.homeDone) target = LudoEngine.homeDone;
+    final target = fromBase ? 0 : start + value;
     for (var pos = (fromBase ? -1 : start) + 1; pos <= target; pos++) {
       tokens[color]![tokenIndex] = pos;
       if (!fromBase || pos > 0) {
@@ -185,7 +190,8 @@ class GameController extends ChangeNotifier {
     }
 
     // Position already at target; apply captures / flags via the engine.
-    final result = LudoEngine.resolveAfterMove(tokens, color, target);
+    final result =
+        LudoEngine.resolveAfterMove(tokens, color, target, track: track);
 
     if (result.captured) {
       boardFx = BoardFx(
@@ -201,8 +207,7 @@ class GameController extends ChangeNotifier {
         id: ++_fxSeq,
         kind: FxKind.sparkle,
         spots: [
-          FxSpot(
-              color: color, tokenIndex: tokenIndex, pos: LudoEngine.homeDone),
+          FxSpot(color: color, tokenIndex: tokenIndex, pos: track.home),
         ],
       );
     }
@@ -220,13 +225,8 @@ class GameController extends ChangeNotifier {
       SoundManager.instance.home();
       Haptics.instance.success();
       onEvent?.call('${_label(color)} sent a token home! Extra turn');
-    } else {
-      final landedAbs = target <= LudoEngine.trackEnd
-          ? BoardGeometry.absoluteSquare(color, target)
-          : -1;
-      if (landedAbs >= 0 && BoardGeometry.safeSquares.contains(landedAbs)) {
-        SoundManager.instance.safe();
-      }
+    } else if (track.isSafe(color, target)) {
+      SoundManager.instance.safe();
     }
 
     if (!_alive(gen)) return;
@@ -264,15 +264,8 @@ class GameController extends ChangeNotifier {
   }
 
   void _advanceToNextActive() {
-    for (var step = 1; step <= participants.length; step++) {
-      final nextIndex = (_currentIndex + step) % participants.length;
-      final candidateColor = participants[nextIndex].color;
-      if (!LudoEngine.isFinished(tokens[candidateColor]!)) {
-        _currentIndex = nextIndex;
-        _current = candidateColor;
-        return;
-      }
-    }
+    _current = LudoEngine.nextColor(_order, _current, tokens, track: track);
+    _currentIndex = _order.indexOf(_current);
   }
 
   Future<void> _maybeCpuTurn() async {
